@@ -6,6 +6,7 @@ import com.codems.policygate.domain.assignment.dto.RolePermissionAssignmentRespo
 import com.codems.policygate.domain.assignment.service.AssignmentService;
 import com.codems.policygate.domain.base.BaseResponse;
 import com.codems.policygate.domain.permission.dto.PermissionResponse;
+import io.swagger.v3.oas.annotations.Operation;
 import jakarta.validation.Valid;
 import java.util.List;
 import lombok.RequiredArgsConstructor;
@@ -27,6 +28,11 @@ public class RolePermissionAssignmentController {
     private final AssignmentService assignmentService;
 
     @PostMapping(version = ApplicationConstants.DEFAULT_API_VERSION)
+    @Operation(
+            summary = "Assign a permission to a role",
+            description = "Assigns an active permission to an active role. The request body contains the permission "
+                    + "ID, and the role ID is taken from the URL."
+    )
     public ResponseEntity<BaseResponse<RolePermissionAssignmentResponse>> assign(
             @PathVariable Long roleId,
             @Valid @RequestBody AssignPermissionRequest request
@@ -39,6 +45,11 @@ public class RolePermissionAssignmentController {
     }
 
     @DeleteMapping(value = "/{permissionId}", version = ApplicationConstants.DEFAULT_API_VERSION)
+    @Operation(
+            summary = "Remove a permission from a role",
+            description = "Removes the specified active permission assignment from the role. The role and permission "
+                    + "are identified by the IDs in the URL."
+    )
     public ResponseEntity<BaseResponse<RolePermissionAssignmentResponse>> revoke(
             @PathVariable Long roleId,
             @PathVariable Long permissionId
@@ -49,6 +60,10 @@ public class RolePermissionAssignmentController {
     }
 
     @GetMapping(version = ApplicationConstants.DEFAULT_API_VERSION)
+    @Operation(
+            summary = "List a role's permissions",
+            description = "Returns all permissions that are currently assigned to the role identified by the URL."
+    )
     public ResponseEntity<BaseResponse<List<PermissionResponse>>> list(@PathVariable Long roleId) {
         return ResponseEntity.ok(BaseResponse.success(assignmentService.listRolePermissions(roleId)));
     }

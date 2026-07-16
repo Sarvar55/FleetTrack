@@ -4,13 +4,13 @@ services:
     container_name: db
     restart: always
     environment:
-      POSTGRES_DB: ${POSTGRES_DB:-policy_gate}
-      POSTGRES_USER: ${POSTGRES_USER:-user}
+      POSTGRES_DB: ${POSTGRES_DB}
+      POSTGRES_USER: ${POSTGRES_USER}
       POSTGRES_PASSWORD_FILE: /run/secrets/DB_PASSWORD
     secrets:
       - DB_PASSWORD
     ports:
-      - "${POSTGRES_PORT:-5433}:5432"
+      - "5433:5432"
     volumes:
       - policy-gate-postgres_data:/var/lib/postgresql
     healthcheck:
@@ -24,7 +24,7 @@ services:
     container_name: policygate-redis
     restart: always
     ports:
-      - "${REDIS_PORT:-6380}:6379"
+      - "6380:6379"
     healthcheck:
       test: [ "CMD", "redis-cli", "ping" ]
       interval: 10s

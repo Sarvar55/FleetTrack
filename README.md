@@ -120,7 +120,7 @@ JwtService.generateAccessToken()  ──► JWT returned to client
 | Migrations | Flyway |
 | Mapping | MapStruct 1.6.3 |
 | Boilerplate | Lombok |
-| API Docs | SpringDoc OpenAPI 2.8.8 |
+| API Docs | SpringDoc OpenAPI 3.0.3 |
 | Build | Apache Maven 3 |
 | Containerization | Docker · Docker Compose |
 | Base Image | `distroless/java17-debian12:nonroot` |

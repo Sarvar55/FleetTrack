@@ -26,7 +26,10 @@ public class AuthController {
     private final AuthService authService;
 
     @PostMapping(value = "/register", version = ApplicationConstants.DEFAULT_API_VERSION)
-    @Operation(summary = "Register", description = "Creates a new user account.")
+    @Operation(
+            summary = "Register a user",
+            description = "Creates a new user account with the supplied username, email address, and password."
+    )
     public ResponseEntity<BaseResponse<Void>> register(@Valid @RequestBody RegisterRequest request) {
         authService.register(request);
         return ResponseEntity.status(HttpStatus.CREATED)
@@ -34,7 +37,11 @@ public class AuthController {
     }
 
     @PostMapping(value = "/login", version = ApplicationConstants.DEFAULT_API_VERSION)
-    @Operation(summary = "Login", description = "Authenticates a user and returns a JWT access token.")
+    @Operation(
+            summary = "Log in",
+            description = "Checks the supplied email address and password, then returns a JWT access token and "
+                    + "basic information about the authenticated user."
+    )
     public ResponseEntity<BaseResponse<AuthResponse>> login(@Valid @RequestBody LoginRequest request) {
         return ResponseEntity.ok(BaseResponse.success(authService.login(request)));
     }

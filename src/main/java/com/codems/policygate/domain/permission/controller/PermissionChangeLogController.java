@@ -5,6 +5,7 @@ import com.codems.policygate.domain.base.BaseResponse;
 import com.codems.policygate.domain.base.PageResponse;
 import com.codems.policygate.domain.permission.audit.dto.PermissionChangeLogResponse;
 import com.codems.policygate.domain.permission.audit.service.PermissionChangeLogService;
+import io.swagger.v3.oas.annotations.Operation;
 import lombok.RequiredArgsConstructor;
 import org.springdoc.core.annotations.ParameterObject;
 import org.springframework.data.domain.Pageable;
@@ -23,6 +24,11 @@ public class PermissionChangeLogController {
     private final PermissionChangeLogService changeLogService;
 
     @GetMapping(version = ApplicationConstants.DEFAULT_API_VERSION)
+    @Operation(
+            summary = "List permission change logs",
+            description = "Returns a paginated history of permission changes, including permission creation, "
+                    + "updates, role assignments, and removals. The newest changes are returned first by default."
+    )
     public ResponseEntity<BaseResponse<PageResponse<PermissionChangeLogResponse>>> list(
             @ParameterObject
             @PageableDefault(size = 20, sort = {"changedAt", "id"}, direction = Sort.Direction.DESC)
