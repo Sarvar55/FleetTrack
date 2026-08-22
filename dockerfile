@@ -16,7 +16,7 @@ RUN --mount=type=cache,target=/root/.m2 \
 
 FROM gcr.io/distroless/java17-debian12:nonroot
 
-LABEL org.opencontainers.image.title="PolicyGate"
+LABEL org.opencontainers.image.title="FleetTrack"
 
 WORKDIR /app
 

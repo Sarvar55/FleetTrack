@@ -1,71 +1,77 @@
 services:
   db:
     image: postgres:18
-    container_name: db
+    container_name: fleettrack-db
     restart: always
     environment:
-      POSTGRES_DB: ${POSTGRES_DB}
-      POSTGRES_USER: ${POSTGRES_USER}
-      POSTGRES_PASSWORD_FILE: /run/secrets/DB_PASSWORD
-    secrets:
-      - DB_PASSWORD
+      POSTGRES_DB: ${DATABASE_NAME}
+      POSTGRES_USER: ${DATABASE_USERNAME}
+      POSTGRES_PASSWORD: ${DATABASE_PASSWORD}
     ports:
-      - "5433:5432"
+      - "5432:5432"
     volumes:
-      - policy-gate-postgres_data:/var/lib/postgresql
+      - fleet-track-postgres_data:/var/lib/postgresql
     healthcheck:
-      test: [ "CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB" ]
+      test: [ "CMD-SHELL", "pg_isready -U ${DATABASE_USERNAME} -d ${DATABASE_NAME}" ]
       interval: 10s
       timeout: 5s
       retries: 5
 
   redis:
     image: redis:7-alpine
-    container_name: policygate-redis
+    container_name: fleettrack-redis
     restart: always
     ports:
-      - "6380:6379"
+      - "6379:6379"
     healthcheck:
       test: [ "CMD", "redis-cli", "ping" ]
       interval: 10s
       timeout: 5s
       retries: 5
 
+  vault:
+    image: hashicorp/vault:1.21
+    container_name: fleettrack-vault
+    restart: unless-stopped
+    environment:
+      VAULT_ADDR: http://127.0.0.1:8200
+      VAULT_DEV_ROOT_TOKEN_ID: ${VAULT_DEV_ROOT_TOKEN_ID:-root}
+      VAULT_DEV_LISTEN_ADDRESS: 0.0.0.0:8200
+    command: server -dev
+    ports:
+      - "8200:8200"
+    cap_add:
+      - IPC_LOCK
+    healthcheck:
+      test: [ "CMD", "vault", "status", "-address=http://127.0.0.1:8200" ]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
   app:
-    image: policygate
-    container_name: policygate
+    image: fleet-track
+    container_name: fleet-track
     depends_on:
       db:
         condition: service_healthy
       redis:
         condition: service_healthy
+      vault:
+        condition: service_healthy
     build:
       context: .
       dockerfile: dockerfile
 
+    env_file: .env
+    # Docker-internal hostnames override the localhost values in .env
     environment:
-      SPRING_PROFILES_ACTIVE: ${SPRING_PROFILES_ACTIVE:-dev}
-      DATABASE_URL: ${DATABASE_URL:-jdbc:postgresql://db:5432/policy_gate}
-      DATABASE_USERNAME: ${DATABASE_USERNAME:-user}
+      DATABASE_URL: jdbc:postgresql://db:5432/${DATABASE_NAME}
       SPRING_DATA_REDIS_HOST: redis
-      SPRING_DATA_REDIS_PORT: 6379
-    secrets:
-      - source: DB_PASSWORD
-        target: DATABASE_PASSWORD
-      - JWT_SECRET
-    volumes:
-      - app_logs:/app/logs
+      VAULT_URI: http://vault:8200
 
     ports:
-      - "${APP_PORT:-8080}:8080"
+      - "8080:8080"
     restart: always
 
 volumes:
-  policy-gate-postgres_data:
-  app_logs:
-
-secrets:
-  DB_PASSWORD:
-    file: ./secrets/DB_PASSWORD
-  JWT_SECRET:
-    file: ./secrets/JWT_SECRET
+  fleet-track-postgres_data:

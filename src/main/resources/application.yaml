@@ -1,5 +1,23 @@
 spring:
+  application:
+    name: fleet-track-service
   config:
-    import: optional:configtree:/run/secrets/
+    import: vault://
   profiles:
     active: ${SPRING_PROFILES_ACTIVE:dev}
+  cloud:
+    vault:
+      uri: ${VAULT_URI:http://localhost:8200}
+      authentication: APPROLE
+      fail-fast: true
+      app-role:
+        app-role-path: approle
+        role-id: ${VAULT_ROLE_ID}
+        secret-id: ${VAULT_SECRET_ID}
+      kv:
+        enabled: true
+        backend: secret
+        backend-version: 2
+        application-name: fleet-track-service
+        default-context: fleet-track-service
+        profile-separator: /

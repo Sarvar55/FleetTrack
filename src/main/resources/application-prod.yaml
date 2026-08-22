@@ -1,6 +1,4 @@
 spring:
-  application:
-    name: ${SPRING_APPLICATION_NAME}
   config:
     activate:
       on-profile: prod
@@ -13,14 +11,14 @@ spring:
     redis:
       host: ${SPRING_DATA_REDIS_HOST}
       port: ${SPRING_DATA_REDIS_PORT}
-      connect-timeout: ${SPRING_DATA_REDIS_CONNECT_TIMEOUT:2s}
-      timeout: ${SPRING_DATA_REDIS_TIMEOUT:2s}
+      connect-timeout: ${SPRING_DATA_REDIS_CONNECT_TIMEOUT}
+      timeout: ${SPRING_DATA_REDIS_TIMEOUT}
       repositories:
         enabled: false
   cache:
     type: redis
     redis:
-      time-to-live: ${PERMISSION_AUTHORITY_CACHE_TTL}
+      time-to-live: ${CACHE_TTL}
   jpa:
     open-in-view: false
     show-sql: false
@@ -41,7 +39,7 @@ springdoc:
     path: ${SPRINGDOC_SWAGGER_UI_PATH}
 
 server:
-  port: ${PORT}
+  port: ${APP_PORT}
   shutdown: ${SERVER_SHUTDOWN}
 
 app:
@@ -54,3 +52,10 @@ app:
     allowed-methods: ${CORS_ALLOWED_METHODS}
     allowed-headers: ${CORS_ALLOWED_HEADERS}
     max-age: ${CORS_MAX_AGE}
+  maintenance-alert:
+    days-ahead: ${MAINTENANCE_ALERT_DAYS_AHEAD}
+    cron: ${MAINTENANCE_ALERT_CRON}
+    zone: ${MAINTENANCE_ALERT_ZONE}
+  redis:
+    channels:
+      maintenance-alerts: ${REDIS_MAINTENANCE_ALERT_CHANNEL}
