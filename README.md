@@ -1,483 +1,547 @@
-# PolicyGate
+# 🚛 FleetTrack — Vehicle Fleet Management System
 
-**Database-backed Role and Permission Management API built with Spring Boot 4.1**
-
-PolicyGate is a production-ready backend that implements fine-grained, database-driven Role-Based Access Control (RBAC). Unlike systems that rely on hardcoded `USER`/`ADMIN` enums, PolicyGate loads every permission authority dynamically from PostgreSQL at authentication time and caches it in Redis. Security administrators can define any permission granularity (e.g. `TASK_CREATE`, `INVOICE_APPROVE`) and assign it to roles without touching source code.
+> A production-ready Spring Boot monolith for managing vehicle fleets with real-time GPS tracking, maintenance scheduling, JWT security, and HashiCorp Vault secret management.
 
 ---
 
-## Table of Contents
+## 📋 Table of Contents
 
-- [Features](#features)
-- [Architecture](#architecture)
-- [Technology Stack](#technology-stack)
+- [Overview](#overview)
+- [Tech Stack](#tech-stack)
 - [Project Structure](#project-structure)
+- [Prerequisites](#prerequisites)
 - [Getting Started](#getting-started)
-  - [Prerequisites](#prerequisites)
-  - [Quick Start (Docker)](#quick-start-docker)
-  - [Development Seed Users](#development-seed-users)
-- [Configuration](#configuration)
-  - [Environment Variables](#environment-variables)
-  - [Profiles](#profiles)
+  - [1. Clone the Repository](#1-clone-the-repository)
+  - [2. Configure Environment Variables](#2-configure-environment-variables)
+  - [3. Vault Setup (Dev Mode)](#3-vault-setup-dev-mode)
+  - [4. Run with Docker Compose](#4-run-with-docker-compose)
+  - [5. Run Locally (without Docker)](#5-run-locally-without-docker)
 - [API Reference](#api-reference)
   - [Authentication](#authentication)
-  - [Role Management](#role-management)
-  - [Permission Management](#permission-management)
-  - [User-Role Assignments](#user-role-assignments)
-  - [Role-Permission Assignments](#role-permission-assignments)
-  - [Permission Change Logs](#permission-change-logs)
-- [Database Schema](#database-schema)
-- [Security Design](#security-design)
-- [Caching](#caching)
-- [Audit Logging](#audit-logging)
-- [Running Tests](#running-tests)
-- [Production Deployment](#production-deployment)
-- [License](#license)
+  - [Vehicles](#vehicles)
+  - [Drivers](#drivers)
+  - [Maintenance Records](#maintenance-records)
+  - [Live Location (WebSocket)](#live-location-websocket)
+  - [Maintenance Alerts](#maintenance-alerts)
+- [Environment Variables Reference](#environment-variables-reference)
+- [Database Migrations](#database-migrations)
+- [Swagger / OpenAPI](#swagger--openapi)
+- [Uninstalling](#uninstalling)
 
 ---
 
-## Features
+## Overview
 
-- ✅ **JWT-based stateless authentication** — Register and login with email/password; receive a signed JWT
-- ✅ **Dynamic permission authorities** — Authorities are loaded from PostgreSQL, not hardcoded enums
-- ✅ **Fine-grained RBAC** — Manage roles and granular permission codes independently
-- ✅ **Explicit assignment entities** — `UserRoleAssignment` and `RolePermissionAssignment` are first-class entities with full audit trails
-- ✅ **Soft-revocation history** — Revoked assignments are retained as history; only active assignments grant access
-- ✅ **Redis permission cache** — Authority lookups are cached in Redis (default TTL: 5 min); mutations evict affected cache entries
-- ✅ **Append-only permission change log** — Every creation, update, assignment, and revocation creates an immutable audit record
-- ✅ **Flyway-managed schema** — All DDL lives in versioned migration scripts
-- ✅ **OpenAPI / Swagger UI** — Full API documentation available at `/swagger-ui.html`
-- ✅ **Graceful shutdown** — Docker and production configurations support graceful shutdown phases
+FleetTrack provides a single deployable service that covers the full lifecycle of a vehicle fleet:
+
+- **Vehicle & Driver management** — CRUD with soft-delete, filtering, sorting, and pagination
+- **Maintenance records** — track service history and schedule future work
+- **Live GPS tracking** — real-time location updates over STOMP/WebSocket
+- **Proactive maintenance alerts** — daily scheduler publishes alerts through Redis Pub/Sub and forwards them to WebSocket subscribers
+- **JWT-based security** — stateless authentication with role/permission-based access control
+- **Secret management** — database credentials and JWT secrets are fetched from HashiCorp Vault at startup via AppRole authentication
 
 ---
 
-## Architecture
+## 🛠 Tech Stack
 
-PolicyGate uses a **vertical slice (domain-driven) package structure**. Each domain module is self-contained with its controller, service, DTOs, entity, mapper, and repository:
+### Core Framework
+| Technology | Version | Purpose |
+|---|---|---|
+| **Java** | 17 (LTS) | Primary programming language |
+| **Spring Boot** | 4.1.0 | Application framework, auto-configuration |
+| **Spring Web (MVC)** | 4.1.0 | REST API layer, request mapping |
+| **Spring Validation** | 4.1.0 | Bean Validation (JSR-380), custom constraints |
 
-```
-com.codems.policygate
-├── common/                       # Cross-cutting infrastructure
-│   ├── config/                   # App-level beans (CORS, Cache, JPA auditing)
-│   ├── exceptions/               # Global exception handler and error types
-│   ├── security/
-│   │   ├── config/               # SecurityConfig, SecurityExpressions, SecurityPaths
-│   │   ├── filter/               # JwtAuthenticationFilter
-│   │   ├── handler/              # 401 / 403 response handlers
-│   │   ├── model/                # SecurityUser (UserDetails impl)
-│   │   └── service/              # JwtService, PermissionAuthorityService, CustomUserDetailsService
-│   ├── util/                     # ApplicationUtility (current user helper)
-│   └── validation/               # @UniqueEmail, @CompromisedPassword constraints
-│
-└── domain/
-    ├── auth/                     # Registration & login endpoints
-    ├── base/                     # BaseEntity, BaseResponse, PageResponse, RecordStatus
-    ├── permission/               # Permission CRUD + PermissionChangeLog audit
-    ├── role/                     # Role CRUD
-    ├── assignment/               # UserRoleAssignment + RolePermissionAssignment
-    └── user/                     # User entity, repository, mapper
-```
+### Security
+| Technology | Version | Purpose |
+|---|---|---|
+| **Spring Security** | 4.1.0 | Authentication, authorization, CORS, CSRF |
+| **JJWT (io.jsonwebtoken)** | 0.12.6 | JWT token generation, parsing, validation |
+| **HashiCorp Vault** | 1.21 | Centralized secret management (AppRole auth) |
+| **Spring Cloud Vault** | 2025.1.2 | Vault integration — fetches secrets at startup |
 
-### Authority Resolution Flow
+### Database & Persistence
+| Technology | Version | Purpose |
+|---|---|---|
+| **PostgreSQL** | 18 | Primary relational database |
+| **Spring Data JPA** | 4.1.0 | ORM layer, repository abstraction |
+| **Hibernate** | (via JPA) | ORM engine, soft-delete via `@Filter` |
+| **Flyway** | (via Boot) | Database schema versioning & migrations |
+| **flyway-database-postgresql** | (via Boot) | PostgreSQL-specific Flyway driver |
 
-```
-POST /api/auth/login
-        │
-        ▼
-AuthenticationManager.authenticate()
-        │
-        ▼
-CustomUserDetailsService.loadUserByUsername()
-        │
-        ▼
-PermissionAuthorityService.loadAuthorities(userId)
-  ├── Redis cache hit  ──► return cached List<GrantedAuthority>
-  └── Cache miss       ──► PermissionRepository.findActiveCodesByUserId()
-                               (user active + role active + permission active
-                                + user_role_assignment active
-                                + role_permission_assignment active)
-                           ──► cache in Redis ──► return authorities
-        │
-        ▼
-SecurityUser (UserDetails) built with authorities
-        │
-        ▼
-JwtService.generateAccessToken()  ──► JWT returned to client
-```
+### Caching & Messaging
+| Technology | Version | Purpose |
+|---|---|---|
+| **Redis** | 7-alpine | Distributed cache + Pub/Sub message broker |
+| **Spring Data Redis** | 4.1.0 | Redis template, cache abstraction |
+| **Spring Cache** | 4.1.0 | `@Cacheable`, `@CacheEvict` annotations |
+| **Redis Pub/Sub** | — | Maintenance alert broadcasting channel |
+
+### Real-Time Communication
+| Technology | Version | Purpose |
+|---|---|---|
+| **Spring WebSocket** | 4.1.0 | STOMP over WebSocket support |
+| **STOMP Protocol** | — | Message broker protocol for live location updates |
+
+### API Documentation
+| Technology | Version | Purpose |
+|---|---|---|
+| **SpringDoc OpenAPI** | 3.0.3 | Auto-generates OpenAPI 3 spec from code |
+| **Swagger UI** | (bundled) | Interactive API browser at `/swagger-ui.html` |
+
+### Code Generation & Utilities
+| Technology | Version | Purpose |
+|---|---|---|
+| **Lombok** | (via Boot BOM) | Boilerplate reduction (`@Data`, `@Builder`, etc.) |
+| **MapStruct** | 1.6.3 | Compile-time type-safe DTO ↔ Entity mapping |
+| **Spring Boot AOP / AspectJ** | 4.1.0 | Cross-cutting concerns — structured request logging |
+
+### Build & Containerization
+| Technology | Version | Purpose |
+|---|---|---|
+| **Maven** | 3.9.9 | Build automation, dependency management |
+| **Maven Wrapper** | — | Reproducible builds without local Maven install |
+| **Docker** | — | Application containerization |
+| **Docker Compose** | — | Multi-service local orchestration |
+| **Distroless Java 17** | nonroot | Minimal, secure production base image |
+
+### Testing
+| Technology | Version | Purpose |
+|---|---|---|
+| **Spring Boot Test** | 4.1.0 | Integration test support, `@SpringBootTest` |
+| **Spring Security Test** | 4.1.0 | Security context mocking in tests |
+| **JUnit 5** | (via Boot) | Unit test framework |
+
+### Infrastructure Services (Docker Compose)
+| Service | Image | Port |
+|---|---|---|
+| PostgreSQL | `postgres:18` | `5433` (host) → `5432` (container) |
+| Redis | `redis:7-alpine` | `6379` |
+| HashiCorp Vault | `hashicorp/vault:1.21` | `8200` |
+| FleetTrack App | Built locally | `8080` |
 
 ---
 
-## Technology Stack
-
-| Layer | Technology |
-|---|---|
-| Language | Java 17 |
-| Framework | Spring Boot 4.1 |
-| Security | Spring Security 6 · JJWT 0.12.6 |
-| Persistence | Spring Data JPA · Hibernate |
-| Database | PostgreSQL 18 |
-| Caching | Redis 7 (Spring Cache) |
-| Migrations | Flyway |
-| Mapping | MapStruct 1.6.3 |
-| Boilerplate | Lombok |
-| API Docs | SpringDoc OpenAPI 3.0.3 |
-| Build | Apache Maven 3 |
-| Containerization | Docker · Docker Compose |
-| Base Image | `distroless/java17-debian12:nonroot` |
-
----
-
-## Project Structure
+## 📁 Project Structure
 
 ```
-policy-gate/
+fleet-track-service/
 ├── src/
-│   ├── main/
-│   │   ├── java/com/codems/policygate/
-│   │   │   ├── PolicyGateApplication.java
-│   │   │   ├── common/
-│   │   │   └── domain/
-│   │   └── resources/
-│   │       ├── application.yaml              # Profile selector only
-│   │       ├── application-dev.yaml          # Development configuration
-│   │       ├── application-prod.yaml         # Production configuration
-│   │       ├── logback-spring.xml            # Structured logging
-│   │       └── db/
-│   │           ├── migration/
-│   │           │   ├── V1__init_schema.sql
-│   │           │   ├── V2__create_permission_change_logs.sql
-│   │           │   ├── V3__create_rbac_tables.sql
-│   │           │   └── V4__enforce_permission_change_logs_append_only.sql
-│   │           └── seed/
-│   │               └── R__seed_development_data.sql
-│   └── test/
-├── secrets/                   # Docker secrets (gitignored)
-│   ├── DB_PASSWORD.example
-│   └── JWT_SECRET.example
-├── .env.example               # Common env vars template
-├── .env.dev.example           # Dev-specific env vars template
-├── .env.prod.example          # Production env vars template
-├── docker-compose.yml         # Development stack
-├── docker-compose-prod.yml    # Production stack
-├── dockerfile                 # Multi-stage build
-├── pom.xml
-└── REQUIREMENTS.md            # Functional requirements specification
+│   └── main/
+│       ├── java/com/codems/fleettrack/
+│       │   ├── FleetTrackApplication.java
+│       │   ├── common/
+│       │   │   ├── config/             # Redis, Web, JPA Auditing, OpenAPI configs
+│       │   │   │   └── properties/     # JwtProperties, CorsConfigProperties, MaintenanceAlertProperties
+│       │   │   ├── exceptions/         # GlobalExceptionHandler, BaseException, ErrorType
+│       │   │   ├── redis/              # RedisPubSubConfig
+│       │   │   ├── security/           # JWT filter, JwtService, SecurityConfig, handlers
+│       │   │   ├── validation/         # @UniqueEmail, @CompromisedPassword constraints
+│       │   │   └── websocket/          # WebSocketConfig, JwtStompChannelInterceptor
+│       │   └── domain/
+│       │       ├── auth/               # Registration & login endpoints
+│       │       ├── base/               # BaseEntity, BaseResponse, PageResponse, RecordStatus
+│       │       ├── alert/              # Maintenance alerts: scheduler, pub/sub, controller
+│       │       ├── driver/             # Driver CRUD, DriverStatus enum, specifications
+│       │       ├── location/           # GPS location: REST + WebSocket controllers
+│       │       ├── maintenance/        # Maintenance records CRUD, MaintenanceStatus
+│       │       ├── user/               # User entity & repository
+│       │       └── vehicle/            # Vehicle CRUD, VehicleStatus enum, specifications
+│       └── resources/
+│           ├── application.yaml
+│           ├── application-dev.yaml
+│           ├── application-prod.yaml
+│           ├── logback-spring.xml
+│           └── db/
+│               ├── migration/          # Flyway versioned migrations (V1–V6)
+│               └── seed/              # R__seed_development_data.sql
+├── vault/
+│   ├── fleettrack-policy.hcl
+│   └── fleettrack-secrets.example.json
+├── dockerfile
+├── docker-compose.yml
+├── .env                               # Local environment variables (not committed)
+├── .env.example                       # Template for environment variables
+└── pom.xml
 ```
 
 ---
 
-## Getting Started
+## ✅ Prerequisites
 
-### Prerequisites
+| Tool | Minimum Version | Install |
+|---|---|---|
+| Java JDK | 17 | [adoptium.net](https://adoptium.net) |
+| Maven | 3.9+ | [maven.apache.org](https://maven.apache.org) or use `./mvnw` |
+| Docker | 24+ | [docs.docker.com](https://docs.docker.com/get-docker/) |
+| Docker Compose | v2 | Bundled with Docker Desktop |
+| Vault CLI (optional) | 1.17+ | [developer.hashicorp.com/vault](https://developer.hashicorp.com/vault/downloads) |
+| Git | any | [git-scm.com](https://git-scm.com) |
 
-- Docker ≥ 24 and Docker Compose plugin
-- *(Optional for local dev without Docker)* Java 17 · Maven 3.9+ · PostgreSQL · Redis
+---
 
-### Quick Start (Docker)
+## 🚀 Getting Started
 
-**1. Copy environment and secret templates:**
+### 1. Clone the Repository
+
+```bash
+git clone https://github.com/Sarvar55/fleet-track-service.git
+cd fleet-track-service
+```
+
+### 2. Configure Environment Variables
 
 ```bash
 cp .env.example .env
-cp .env.dev.example .env.dev        # optional overrides
-cp secrets/DB_PASSWORD.example secrets/DB_PASSWORD
-cp secrets/JWT_SECRET.example secrets/JWT_SECRET
 ```
 
-**2. Edit secrets (replace placeholder values):**
+Open `.env` and adjust the values — especially `DATABASE_PASSWORD`, `VAULT_ROLE_ID`, and `VAULT_SECRET_ID` (filled after Vault setup below).
+
+### 3. Vault Setup (Dev Mode)
+
+> ⚠️ The Vault container runs in **development mode** — data is in-memory only and resets on restart. Never use this configuration in production.
+
+**Step 1 — Start infrastructure services:**
 
 ```bash
-# secrets/DB_PASSWORD  ← put your PostgreSQL password here
-# secrets/JWT_SECRET   ← put a random 32+ char string here
+docker compose up -d vault db redis
 ```
 
-**3. Start the development stack:**
+Wait ~5 seconds for Vault to become healthy, then:
 
 ```bash
+export VAULT_ADDR=http://127.0.0.1:8200
+export VAULT_TOKEN=root
+```
+
+**Step 2 — Load secrets into Vault:**
+
+```bash
+cp vault/fleettrack-secrets.example.json vault/fleettrack-secrets.json
+# Edit vault/fleettrack-secrets.json — set DATABASE_PASSWORD to match .env
+vault kv put secret/fleet-track-service @vault/fleettrack-secrets.json
+```
+
+**Step 3 — Create policy and AppRole:**
+
+```bash
+vault policy write fleet-track vault/fleettrack-policy.hcl
+
+vault auth enable approle
+
+vault write auth/approle/role/fleet-track-service-role \
+  token_policies=fleet-track \
+  token_ttl=1h \
+  token_max_ttl=4h \
+  secret_id_num_uses=0 \
+  secret_id_ttl=0
+```
+
+**Step 4 — Get credentials and update `.env`:**
+
+```bash
+# Copy the role_id output into VAULT_ROLE_ID in .env
+vault read -field=role_id auth/approle/role/fleet-track-service-role/role-id
+
+# Copy the secret_id output into VAULT_SECRET_ID in .env
+vault write -field=secret_id -f auth/approle/role/fleet-track-service-role/secret-id
+```
+
+### 4. Run with Docker Compose
+
+```bash
+# Build and start everything (app + db + redis + vault)
 docker compose up --build
+
+# Or run in detached mode
+docker compose up --build -d
 ```
 
-The stack starts three containers:
+Application will be available at:
+- **API**: `http://localhost:8080`
+- **Swagger UI**: `http://localhost:8080/swagger-ui.html`
+- **OpenAPI JSON**: `http://localhost:8080/v3/api-docs`
 
-| Container | Image | Port |
-|---|---|---|
-| `db` | `postgres:18` | `5433` (host) → `5432` |
-| `policygate-redis` | `redis:7-alpine` | `6380` (host) → `6379` |
-| `policygate` | Built from `dockerfile` | `8080` |
+### 5. Run Locally (without Docker)
 
-**4. Open:**
+Make sure PostgreSQL, Redis, and Vault are already running (via Docker Compose or locally), then:
 
-- API base: `http://localhost:8080`
-- Swagger UI: `http://localhost:8080/swagger-ui.html`
+```bash
+# Using Maven Wrapper
+./mvnw spring-boot:run -Dspring-boot.run.profiles=dev
 
-### Development Seed Users
-
-When running with `SPRING_PROFILES_ACTIVE=dev`, Flyway loads the repeatable migration `R__seed_development_data.sql` which creates two accounts:
-
-| Display Name | Email | Password | Role |
-|---|---|---|---|
-| Administrator | `admin@policygate.local` | `PolicyGate-Dev-Admin-7xQ!2026` | `SECURITY_ADMIN` |
-| Auditor | `auditor@policygate.local` | `PolicyGate-Dev-Auditor-4mZ!2026` | `AUDITOR` |
-
-> **Warning:** These credentials exist only in the `dev` profile. The seed script is excluded from production Flyway locations. Change them before using any shared development environment.
-
-The `SECURITY_ADMIN` role is pre-assigned every management permission. The `AUDITOR` role receives `ROLE_READ`, `PERMISSION_READ`, and `AUDIT_LOG_READ`.
+# Or build the JAR first
+./mvnw clean package -DskipTests
+java -jar target/fleet-track-*.jar --spring.profiles.active=dev
+```
 
 ---
 
-## Configuration
+## 📡 API Reference
 
-### Environment Variables
+All endpoints (except `/api/auth/**`) require a JWT Bearer token:
 
-| Variable | Required | Default | Description |
-|---|---|---|---|
-| `SPRING_PROFILES_ACTIVE` | No | `dev` | Active Spring profile (`dev` / `prod`) |
-| `DATABASE_URL` | Yes | `jdbc:postgresql://db:5432/policy_gate` | JDBC URL |
-| `DATABASE_USERNAME` | Yes | `user` | Database username |
-| `DATABASE_PASSWORD` | Yes | *(secret file)* | Database password (via Docker secret) |
-| `POSTGRES_DB` | No | `policy_gate` | PostgreSQL database name |
-| `POSTGRES_USER` | No | `user` | PostgreSQL superuser name |
-| `POSTGRES_PORT` | No | `5433` | Host-side port mapping for PostgreSQL |
-| `REDIS_PORT` | No | `6380` | Host-side port mapping for Redis |
-| `APP_PORT` | No | `8080` | Host-side port mapping for the app |
-| `PERMISSION_AUTHORITY_CACHE_TTL` | No | `PT5M` | ISO-8601 duration for permission cache TTL |
-| `JWT_SECRET` | Yes | *(secret file)* | HMAC-SHA signing key (min. 32 chars) |
-
-### Profiles
-
-| Profile | Flyway locations | SQL logging | Swagger |
-|---|---|---|---|
-| `dev` | `db/migration` + `db/seed` | Enabled | Enabled |
-| `prod` | `db/migration` only | Disabled | Disabled |
-
----
-
-## API Reference
-
-All management endpoints require the `X-VERSION-API: 1.0` request header and a valid `Authorization: Bearer <jwt>` header.
+```
+Authorization: Bearer <your_jwt_token>
+```
 
 ### Authentication
 
-| Method | Endpoint | Auth | Description |
+| Method | Endpoint | Description | Auth |
 |---|---|---|---|
-| `POST` | `/api/auth/register` | None | Register a new user |
-| `POST` | `/api/auth/login` | None | Login and receive a JWT |
+| `POST` | `/api/auth/register` | Register a new user | ❌ Public |
+| `POST` | `/api/auth/login` | Login and receive JWT | ❌ Public |
 
-**Register request:**
-```json
-{
-  "username": "alice",
-  "email": "alice@example.com",
-  "password": "S3cur3P@ssw0rd!"
-}
+**Login example:**
+```bash
+curl -s -X POST http://localhost:8080/api/auth/login \
+  -H "Content-Type: application/json" \
+  -d '{"email":"admin@fleettrack.local","password":"Admin1234!"}' \
+  | jq .token
 ```
 
-**Login request:**
-```json
-{
-  "email": "alice@example.com",
-  "password": "S3cur3P@ssw0rd!"
-}
-```
-
-**Login response:**
-```json
-{
-  "accessToken": "eyJhbGciOiJIUzI1NiJ9...",
-  "expiresAt": "2026-07-17T12:00:00Z",
-  "user": {
-    "id": 1,
-    "username": "alice",
-    "email": "alice@example.com"
-  }
-}
-```
-
-### Role Management
-
-| Method | Endpoint | Authority Required | Description |
-|---|---|---|---|
-| `POST` | `/api/roles` | `ROLE_CREATE` | Create a new role |
-| `PUT` | `/api/roles/{id}` | `ROLE_UPDATE` | Update role name, description, or active state |
-| `GET` | `/api/roles` | `ROLE_READ` | List all roles (paginated) |
-
-**Create role request:**
-```json
-{
-  "name": "TASK_MANAGER",
-  "description": "Can create and assign tasks"
-}
-```
-
-### Permission Management
-
-| Method | Endpoint | Authority Required | Description |
-|---|---|---|---|
-| `POST` | `/api/permissions` | `PERMISSION_CREATE` | Define a new permission code |
-| `PUT` | `/api/permissions/{id}` | `PERMISSION_UPDATE` | Update description or active state |
-| `GET` | `/api/permissions` | `PERMISSION_READ` | List all permissions (paginated) |
-
-> Permission `code` is **immutable** after creation. Deactivating a permission immediately evicts the Redis cache for all affected users.
-
-**Create permission request:**
-```json
-{
-  "code": "TASK_CREATE",
-  "description": "Allows creating new tasks"
-}
-```
-
-### User-Role Assignments
-
-| Method | Endpoint | Authority Required | Description |
-|---|---|---|---|
-| `POST` | `/api/users/{userId}/roles` | `USER_ROLE_ASSIGN` | Assign a role to a user |
-| `DELETE` | `/api/users/{userId}/roles/{roleId}` | `USER_ROLE_REVOKE` | Revoke a role from a user |
-| `GET` | `/api/users/{userId}/roles` | `ROLE_READ` | List active roles for a user |
-
-Only active users and active roles can be assigned. Duplicate active assignments are rejected with `409 Conflict`. Revoked assignments are retained as history.
-
-### Role-Permission Assignments
-
-| Method | Endpoint | Authority Required | Description |
-|---|---|---|---|
-| `POST` | `/api/roles/{roleId}/permissions` | `ROLE_PERMISSION_ASSIGN` | Assign a permission to a role |
-| `DELETE` | `/api/roles/{roleId}/permissions/{permissionId}` | `ROLE_PERMISSION_REVOKE` | Revoke a permission from a role |
-| `GET` | `/api/roles/{roleId}/permissions` | `PERMISSION_READ` | List active permissions for a role |
-
-Every assignment and revocation operation also writes a `PermissionChangeLog` record within the same transaction.
-
-### Permission Change Logs
-
-| Method | Endpoint | Authority Required | Description |
-|---|---|---|---|
-| `GET` | `/api/permission-change-logs` | `AUDIT_LOG_READ` | List permission change events (paginated) |
-
-**Sample log entry:**
-```json
-{
-  "id": 42,
-  "action": "ASSIGNED_TO_ROLE",
-  "permissionId": 7,
-  "roleId": 2,
-  "actorUserId": 1,
-  "changedAt": "2026-07-16T10:30:00Z"
-}
-```
-
-Possible `action` values: `CREATED`, `UPDATED`, `DELETED`, `ASSIGNED_TO_ROLE`, `REMOVED_FROM_ROLE`.
+The dev seed creates `admin@fleettrack.local` with password `Admin1234!`.
 
 ---
 
-## Database Schema
+### Vehicles
 
-```
-users
-  id, username, email, password, enabled, account_non_locked,
-  status (ACTIVE|DELETED), created_at, updated_at, created_by, updated_by, deleted_at
-
-roles
-  id, name (UPPER_SNAKE unique), description, active,
-  created_at, updated_at, created_by, updated_by
-
-permissions
-  id, code (UPPER_SNAKE unique, immutable), description, active,
-  created_at, updated_at, created_by, updated_by
-
-user_role_assignments
-  id, user_id → users, role_id → roles,
-  revoked_at, revoked_by,
-  created_at, updated_at, created_by, updated_by
-  UNIQUE INDEX on (user_id, role_id) WHERE revoked_at IS NULL
-
-role_permission_assignments
-  id, role_id → roles, permission_id → permissions,
-  revoked_at, revoked_by,
-  created_at, updated_at, created_by, updated_by
-  UNIQUE INDEX on (role_id, permission_id) WHERE revoked_at IS NULL
-
-permission_change_logs  [append-only via DB trigger]
-  id, action, permission_id, role_id, actor_user_id, changed_at
-```
-
-Partial unique indexes on the assignment tables enforce the constraint that only one active assignment per pair can exist, while still allowing historical revoked rows.
-
----
-
-## Security Design
-
-- **Stateless sessions** — No `HttpSession`; every request must carry a valid JWT.
-- **Filter chain** — `JwtAuthenticationFilter` runs before `UsernamePasswordAuthenticationFilter`, validates the token, and populates `SecurityContextHolder`.
-- **Method-level authorization** — `@EnableMethodSecurity` + `@PreAuthorize(SecurityExpressions.HAS_*)` guards service methods. The authority constants in `SecurityExpressions` are the single source of truth.
-- **Permission codes as authorities** — Active permission codes (e.g. `TASK_CREATE`) are mapped to `SimpleGrantedAuthority` and become Spring Security authorities. No ROLE_ prefix convention is used.
-- **503 on disabled/locked accounts** — `CustomUserDetailsService` enforces `enabled` and `account_non_locked` flags.
-- **Custom error handlers** — `CustomAuthenticationEntryPoint` returns `401`; `CustomAccessDeniedHandler` returns `403` — both in the standard `BaseResponse` envelope.
-- **Compromised password check** — `@CompromisedPassword` validation annotation rejects known-breached passwords on registration.
-- **Distroless base image** — The production Docker image uses `gcr.io/distroless/java17-debian12:nonroot`; no shell, no package manager, non-root user.
-
----
-
-## Caching
-
-Spring Cache with a Redis backend manages three named caches:
-
-| Cache name | Key | Eviction trigger |
+| Method | Endpoint | Description |
 |---|---|---|
-| `permissionAuthorities` | `userId` | Role/permission mutation; assignment or revocation |
-| `userRoles` | `userId` | User-role assignment or revocation |
-| `rolePermissions` | `roleId` | Role-permission assignment or revocation |
-| `roles` | Pageable hash | Role create or update |
+| `POST` | `/api/vehicles` | Register a new vehicle |
+| `GET` | `/api/vehicles/{id}` | Get vehicle by ID (cached) |
+| `GET` | `/api/vehicles` | List vehicles with filters |
+| `PUT` | `/api/vehicles/{id}` | Update vehicle |
+| `DELETE` | `/api/vehicles/{id}` | Soft-delete vehicle |
+| `GET` | `/api/vehicles/summary` | Cached vehicle count summary |
 
-Default TTL is **5 minutes**, configurable via `PERMISSION_AUTHORITY_CACHE_TTL` (ISO-8601 duration). A targeted `@CacheEvict(key = "#userId")` is used where possible; `allEntries = true` is used only when a change can affect multiple users (e.g. deactivating a role).
+**Query parameters for `GET /api/vehicles`:**
+`status`, `modelYear`, `assignedDriverId`, `make`, `model`, `page`, `size`, `sortBy`, `direction`
+
+**Create Vehicle example:**
+```bash
+curl -X POST http://localhost:8080/api/vehicles \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "make": "Toyota",
+    "model": "HiLux",
+    "modelYear": 2023,
+    "licensePlate": "10-AB-123",
+    "status": "AVAILABLE"
+  }'
+```
 
 ---
 
-## Audit Logging
+### Drivers
 
-Every permission lifecycle event produces an immutable `permission_change_logs` row. The append-only guarantee is enforced at the database level by a trigger (migration `V4`) that prevents `UPDATE` and `DELETE` on this table.
+| Method | Endpoint | Description |
+|---|---|---|
+| `POST` | `/api/drivers` | Create a driver profile |
+| `GET` | `/api/drivers/{id}` | Get driver by ID (cached) |
+| `GET` | `/api/drivers` | List drivers with filters |
+| `PUT` | `/api/drivers/{id}` | Update driver profile |
+| `DELETE` | `/api/drivers/{id}` | Soft-delete driver (only if unassigned) |
+| `GET` | `/api/drivers/summary` | Cached driver count summary |
 
-Tracked events:
+**Query parameters for `GET /api/drivers`:**
+`status`, `licenseExpiresBefore`, `licenseExpiresAfter`, `search`, `page`, `size`, `sortBy`, `direction`
 
-| Action | Triggered by |
+---
+
+### Maintenance Records
+
+| Method | Endpoint | Description |
+|---|---|---|
+| `POST` | `/api/maintenance-records` | Create a maintenance record |
+| `GET` | `/api/maintenance-records/{id}` | Get record by ID (cached) |
+| `GET` | `/api/maintenance-records` | List records with filters |
+| `PUT` | `/api/maintenance-records/{id}` | Update a maintenance record |
+| `DELETE` | `/api/maintenance-records/{id}` | Soft-delete a maintenance record |
+
+**Query parameters for `GET /api/maintenance-records`:**
+`vehicleId`, `status`, `serviceType`, `serviceDateFrom`, `serviceDateTo`, `nextServiceDueBefore`, `page`, `size`, `sortBy`, `direction`
+
+---
+
+### Live Location (WebSocket)
+
+FleetTrack uses **STOMP over WebSocket** for real-time vehicle location tracking.
+
+**Connection:**
+```
+ws://localhost:8080/ws
+```
+
+Include the JWT token in the STOMP `CONNECT` frame as a native header:
+```
+Authorization: Bearer <token>
+```
+
+| Type | Destination | Description |
+|---|---|---|
+| Publish | `/app/vehicle-locations/update` | Send a location update |
+| Subscribe | `/topic/vehicles/{vehicleId}/location` | Receive location updates |
+
+**REST fallback:**
+
+| Method | Endpoint | Description |
+|---|---|---|
+| `POST` | `/api/vehicle-locations` | Push a location update via HTTP |
+| `GET` | `/api/vehicle-locations/{vehicleId}/latest` | Get last known location |
+| `GET` | `/api/vehicle-locations/{vehicleId}/history` | Get full location history |
+
+**Location update payload:**
+```json
+{
+  "vehicleId": "uuid-here",
+  "latitude": 40.4093,
+  "longitude": 49.8671,
+  "speed": 65.5,
+  "timestamp": "2024-01-15T10:30:00Z"
+}
+```
+
+---
+
+### Maintenance Alerts
+
+| Method | Endpoint | Description |
+|---|---|---|
+| `GET` | `/api/maintenance-alerts` | List pending alerts |
+| `PATCH` | `/api/maintenance-alerts/{id}/acknowledge` | Acknowledge an alert |
+
+**WebSocket subscription:**
+```
+/topic/maintenance-alerts
+```
+
+The scheduler runs daily at the time defined by `MAINTENANCE_ALERT_CRON`. It finds vehicles with upcoming maintenance within `MAINTENANCE_ALERT_DAYS_AHEAD` days, publishes alerts to the Redis channel `REDIS_MAINTENANCE_ALERT_CHANNEL`, and the subscriber forwards them to connected WebSocket clients.
+
+---
+
+## ⚙️ Environment Variables Reference
+
+| Variable | Default | Description |
+|---|---|---|
+| `SPRING_PROFILES_ACTIVE` | `dev` | Active Spring profile (`dev` / `prod`) |
+| `APP_PORT` | `8080` | Application HTTP port |
+| `SERVER_SHUTDOWN` | `graceful` | Graceful shutdown mode |
+| `DATABASE_URL` | — | Full JDBC URL for PostgreSQL |
+| `DATABASE_USERNAME` | — | PostgreSQL username |
+| `DATABASE_PASSWORD` | — | PostgreSQL password (use Vault in prod) |
+| `DATABASE_PORT` | `5433` | Host-mapped PostgreSQL port |
+| `DATABASE_NAME` | `fleet_track` | PostgreSQL database name |
+| `SPRING_DATA_REDIS_HOST` | `localhost` | Redis host |
+| `SPRING_DATA_REDIS_PORT` | `6379` | Redis port |
+| `SPRING_DATA_REDIS_CONNECT_TIMEOUT` | `2s` | Redis connection timeout |
+| `SPRING_DATA_REDIS_TIMEOUT` | `2s` | Redis command timeout |
+| `REDIS_MAINTENANCE_ALERT_CHANNEL` | `fleettrack:notifications:maintenance` | Redis Pub/Sub channel name |
+| `CACHE_TTL` | `PT5M` | Default cache time-to-live (ISO 8601 duration) |
+| `MAINTENANCE_ALERT_DAYS_AHEAD` | `7` | Days ahead to look for due maintenance |
+| `MAINTENANCE_ALERT_CRON` | `0 0 8 * * *` | Cron expression for alert scheduler |
+| `MAINTENANCE_ALERT_ZONE` | `Asia/Baku` | Timezone for the scheduler |
+| `VAULT_URI` | `http://localhost:8200` | HashiCorp Vault address |
+| `VAULT_ROLE_ID` | — | Vault AppRole role ID |
+| `VAULT_SECRET_ID` | — | Vault AppRole secret ID |
+| `VAULT_PORT` | `8200` | Host-mapped Vault port |
+| `VAULT_DEV_ROOT_TOKEN_ID` | `root` | Vault dev root token (dev only!) |
+| `JWT_EXPIRATION_MS` | `3600000` | JWT token expiry in milliseconds (1 hour) |
+| `CORS_ALLOWED_ORIGINS` | `http://localhost:3000` | Allowed CORS origins (comma-separated) |
+| `CORS_ALLOW_CREDENTIALS` | `true` | Allow credentials in CORS requests |
+| `CORS_ALLOWED_METHODS` | `GET,POST,PUT,PATCH,DELETE,OPTIONS` | Allowed HTTP methods |
+| `CORS_ALLOWED_HEADERS` | `*` | Allowed request headers |
+| `CORS_MAX_AGE` | `3600` | CORS preflight cache duration in seconds |
+| `SPRINGDOC_API_DOCS_PATH` | `/v3/api-docs` | OpenAPI JSON endpoint path |
+| `SPRINGDOC_SWAGGER_UI_PATH` | `/swagger-ui.html` | Swagger UI path |
+
+---
+
+## 🗄 Database Migrations
+
+Flyway runs migrations automatically on startup. Migration files are in `src/main/resources/db/migration/`:
+
+| Script | Description |
 |---|---|
-| `CREATED` | `PermissionService.create()` |
-| `UPDATED` | `PermissionService.update()` |
-| `ASSIGNED_TO_ROLE` | `AssignmentService.assignPermissionToRole()` |
-| `REMOVED_FROM_ROLE` | `AssignmentService.revokePermissionFromRole()` |
+| `V1__init_schema.sql` | Users, roles, permissions tables |
+| `V2__create_vehicles.sql` | Vehicles table |
+| `V3__create_drivers.sql` | Drivers table |
+| `V4__create_maintenance_records.sql` | Maintenance records table |
+| `V5__create_vehicle_locations.sql` | GPS location history table |
+| `V6__create_maintenance_alerts.sql` | Maintenance alerts table |
+| `R__seed_development_data.sql` | Repeatable dev seed data |
 
-The log record and the mutation that caused it are committed in the **same transaction** (requirement `DATA-004`).
-
----
-
-## Running Tests
-
-```bash
-./mvnw test
-```
-
-Spring Security test support is included (`spring-security-test`) for testing secured endpoints without a running container.
-
----
-
-## Production Deployment
-
-Use the production Docker Compose file which disables the seed profile and sets stricter defaults:
+To reset the database (dev only):
 
 ```bash
-cp .env.prod.example .env.prod
-# Edit .env.prod with real credentials
-docker compose -f docker-compose-prod.yml --env-file .env.prod up -d
+docker compose down -v   # removes volumes
+docker compose up -d db redis vault
+# Then re-run Vault setup steps 2–3
+docker compose up --build app
 ```
-
-Key production differences:
-
-- `SPRING_PROFILES_ACTIVE=prod` → seed SQL excluded from Flyway
-- SQL logging disabled
-- Swagger UI disabled (configurable)
-- Graceful shutdown with 30-second phase timeout
 
 ---
 
-## License
+## 📄 Swagger / OpenAPI
 
-This project is released under the [MIT License](LICENSE).
+| URL | Description |
+|---|---|
+| `http://localhost:8080/swagger-ui.html` | Interactive Swagger UI |
+| `http://localhost:8080/v3/api-docs` | Raw OpenAPI 3 JSON spec |
+| `http://localhost:8080/v3/api-docs.yaml` | Raw OpenAPI 3 YAML spec |
+
+To authenticate in Swagger UI:
+1. Use `POST /api/auth/login` to get a token
+2. Click **Authorize** (🔓 button)
+3. Enter: `Bearer <your_token>`
+
+---
+
+## 🗑 Uninstalling
+
+### Stop and remove all containers + networks
+
+```bash
+docker compose down
+```
+
+### Remove containers, networks, AND all data volumes
+
+```bash
+docker compose down -v
+```
+
+### Remove the Docker image
+
+```bash
+docker rmi fleet-track
+```
+
+### Remove all FleetTrack Docker resources at once
+
+```bash
+docker compose down -v --rmi all --remove-orphans
+```
+
+### Full cleanup (remove cloned project)
+
+```bash
+cd ..
+rm -rf fleet-track-service
+```
+
+> ⚠️ `docker compose down -v` **permanently deletes** the PostgreSQL database volume. All fleet data will be lost.
+
+---
+
+## 📝 License
+
+This project is for educational and portfolio purposes.
+
+---
+
+<div align="center">
+  Built with ☕ Java 17 · Spring Boot 4.1 · PostgreSQL · Redis · Vault · Docker
+</div>
